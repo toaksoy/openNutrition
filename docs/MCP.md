@@ -187,7 +187,7 @@ Days are `YYYY-MM-DD`, or `today` / `yesterday` in the person's time zone (Setti
 | `list_saved_meals` | read | Saved meals, or one with its items |
 | `list_recipes` | read | Recipes, or one with its ingredients |
 | `get_body_metrics` | read | Weigh-ins and measurements |
-| `get_supplements` | read | Supplements logged per day (up to 92 days), each product's label per serving, and the routine |
+| `get_supplements` | read | Supplements logged per day (up to 92 days), the nutrients they add up to, each product's label per serving, and the routine |
 | `search_food_online` | write | Asks Open Food Facts by `query` or by `barcode` and stores what it finds in the shared catalogue, so it can be logged |
 | `log_foods` | write | Catalogue foods or recipes into a meal, all or none |
 | `log_quick_entry` | write | A meal by its known values only (estimates, restaurants) |
