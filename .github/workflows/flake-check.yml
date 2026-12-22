@@ -1,0 +1,22 @@
+# Fork only, temporary: how often the token sheet test fails before and after the fix.
+name: Flake check
+on: { push: { branches: [flake-check] } }
+permissions: { contents: read }
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { version: [before, after] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3 }
+      - if: matrix.version == 'before'
+        run: git show HEAD~2:e2e/mcp.spec.ts > e2e/mcp.spec.ts
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- e2e/mcp.spec.ts -g "the token sheet stays on a pending request" --repeat-each=40 --retries=0 --reporter=line
