@@ -324,7 +324,7 @@ describe('read tools', () => {
         blend = await product(alice.cookie, 'Night blend', [ing('Magnesium', 200, 'mg'), ing('Proprietary blend', null, null)])
         await call(addStack, 'POST', '/x', { cookie: alice.cookie, body: { supplementId: creatine, schedule: { times: ['08:00'], days: [], servings: 1 } } })
         const paused = await call(addStack, 'POST', '/x', { cookie: alice.cookie, body: { supplementId: blend, schedule: { times: ['22:00'], days: [1, 3], servings: 2 }, countsTowardTotals: false, notes: 'not with coffee' } })
-        await call(patchStack, 'PATCH', '/x', { cookie: alice.cookie, params: { id: paused.json.item?.id ?? paused.json.id }, body: { active: false } })
+        await call(patchStack, 'PATCH', '/x', { cookie: alice.cookie, params: { id: paused.json.item.id }, body: { active: false, countsTowardTotals: false } })
         // 07:05 UTC is 08:05 in Zurich; 23:30 UTC on the 13th is already the 14th there
         await take(alice.cookie, { supplementId: creatine, date: '2026-12-13', takenAt: '2026-12-13T07:05:00Z', scheduledTime: '08:00' })
         await take(alice.cookie, { supplementId: creatine, date: '2026-12-14', takenAt: '2026-12-13T23:30:00Z', servings: 0.5 })
@@ -529,7 +529,7 @@ describe('logging and editing tools', () => {
       try {
         const { tools } = await all.listTools()
         const withProp = (p: string) => tools.filter((t) => p in ((t.inputSchema as { properties?: object }).properties ?? {})).map((t) => t.name).sort()
-        expect(tools).toHaveLength(28)
+        expect(tools).toHaveLength(29)
         expect(withProp('request_id')).toEqual(['log_foods', 'log_quick_entry', 'log_saved_meal', 'update_diary_entry', 'copy_diary_entries', 'save_meal', 'save_custom_food', 'delete_diary_entries', 'delete_saved_meal'].sort())
         expect(withProp('dry_run')).toEqual(['log_foods', 'log_quick_entry', 'log_saved_meal'].sort())
       } finally {
