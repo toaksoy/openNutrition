@@ -2,9 +2,10 @@
 // the numbers are the app's numbers; nothing here changes data.
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { diaryEntries, type MacroTargets } from '@/db/schema'
+import { diaryEntries, type MacroTargets, type SupplementSnapshot } from '@/db/schema'
 import { normalizeBarcode } from '@/lib/barcode'
 import { DRI_CODES } from '@/lib/nutrients/dri'
+import { isNutrientCode } from '@/lib/nutrients/registry'
 import { localNow } from '@/lib/userToday'
 import { targetsFor } from '@/modules/account/service'
 import { history, listMeasurements, listWeights, nutrientReport, nutrientSources, patterns, rangeAverages } from '@/modules/analytics/service'
@@ -27,6 +28,9 @@ const READ: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, idem
 
 const COMPLETENESS_NOTE = 'partial, unknown and missing describe the food entries only; totals and remaining include supplements (totals_food_only is food alone).'
 
+const timezoneNote = (tz: ReturnType<typeof todayOf>) =>
+  tz.source === 'default' ? { timezone_note: `No time zone is set for this account; "today" follows ${tz.timezone}, the app's default. It can be set in Settings.` } : {}
+
 /** What get_day answers, also used by the write tools to show the day after a change. */
 export async function dayView(ctx: ToolCtx, date: string) {
   const day = await getDay(ctx.db, ctx.user, date)
@@ -40,7 +44,7 @@ export async function dayView(ctx: ToolCtx, date: string) {
     view: {
       date,
       timezone: tz.timezone,
-      ...(tz.source === 'default' ? { timezone_note: `No time zone is set for this account; "today" follows ${tz.timezone}, the app's default. It can be set in Settings.` } : {}),
+      ...timezoneNote(tz),
       logged: count > 0,
       entry_count: count,
       meals: day.meals.filter((m) => m.entries.length).map((m) => ({ id: m.id, name: m.name, entries: m.entries.map((e) => entryOut({ ...e, userId: ctx.user.id })), subtotal: formatNutrients(m.subtotal.totals) })),
@@ -354,64 +358,96 @@ export const bodyTool = defineTool({
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 
+/** One label line. A compound's weight is not the nutrient's: `contains` has the elemental amount, null when unknown. */
+function labelLine(g: SupplementSnapshot['ingredients'][number]) {
+  const code = g.nutrientCode && isNutrientCode(g.nutrientCode) ? g.nutrientCode : null
+  return {
+    name: g.name,
+    ...(g.amount !== null ? { amount: g.amount, ...(g.unit ? { unit: g.unit } : {}) } : {}),
+    ...(g.form ? { form: g.form } : {}),
+    ...(g.amountBasis === 'compound' ? { compound_weight: true, contains: code && g.elementalAmount !== null ? formatNutrients({ [code]: g.elementalAmount }, [code]) : null } : {}),
+  }
+}
+
 export const supplementsTool = defineTool({
   name: 'get_supplements',
   title: 'Supplements taken',
   description:
-    'Supplements for a date range (up to 92 days): what was taken each day with servings and time, each product\'s label per serving, and the routine (what the person plans to take and when). Use for "did I take my creatine today" or "which days did I miss". Their nutrients are already part of get_day and get_nutrient_report.',
+    'Supplements for a date range (up to 92 days): what was logged each day, each product\'s label per serving, and the routine (what the person plans to take and when). Use for "did I take my creatine today", "which days did I miss" or "what do I take tonight". `product` links the three lists. Do not add these amounts to get_day or get_nutrient_report: the tracked nutrients of intakes that count toward totals are already in their numbers. Those tools do not show every ingredient, so look here for one they leave out.',
   scope: 'nutrition:read',
   annotations: READ,
   input: z.object(rangeInput),
   run: async (ctx, input) => {
     const { from, to } = resolveRange(ctx, input, MAX_DAY_ROWS)
-    const { timezone } = todayOf(ctx)
-    // newest first, so the first intake of a product carries its current label
-    const intakes = await listIntakes(ctx.db, ctx.user, from, to)
-    const products = new Map<string, { label: (typeof intakes)[number]['snapshot']; servings: number; days: Set<string> }>()
+    const tz = todayOf(ctx)
+    const local = (at: Date) => localNow(at, tz.timezone, ctx.user.settings.dayStartHour)
+    const stack = await listStack(ctx.db, ctx.user, to)
+    const intakes = await listIntakes(ctx.db, ctx.user, from, to) // newest first
+    // short keys, so a renamed product or two of the same name can still be told apart
+    const keys = new Map<string, string>()
+    const keyOf = (id: string) => keys.get(id) ?? keys.set(id, `s${keys.size + 1}`).get(id)!
+    const routine = stack.map((x) => ({
+      product: keyOf(x.supplementId),
+      name: x.supplement.name,
+      ...(x.supplement.brand ? { brand: x.supplement.brand } : {}),
+      ...(x.active ? {} : { paused: true }),
+      ...(x.schedule ? { times: x.schedule.times, days: x.schedule.days.length ? x.schedule.days.map((d) => WEEKDAYS[d]) : 'every day', servings: x.schedule.servings } : { schedule: null }),
+      serving: `${x.supplement.servingQuantity} ${x.supplement.servingUnit}`,
+      added: local(x.createdAt).date,
+      ...(x.countsTowardTotals ? {} : { counts_toward_totals: false }),
+      ...(x.notes ? { notes: x.notes } : {}),
+    }))
+    // one row per label: after an edit, the servings before it keep the amounts they had
+    const labels = new Map<string, { label: SupplementSnapshot; servings: number; days: Set<string> }>()
     const days = new Map<string, Record<string, unknown>[]>()
     for (const i of intakes) {
       const s = i.snapshot
-      const p = products.get(s.supplementId) ?? { label: s, servings: 0, days: new Set<string>() }
-      products.set(s.supplementId, p)
-      p.servings += i.servings
-      p.days.add(i.date)
-      // an intake added later for another day was stamped when it was added: that is no time of taking it
-      const at = localNow(i.takenAt, timezone, ctx.user.settings.dayStartHour)
+      const version = JSON.stringify([s.supplementId, s.servingQuantity, s.servingUnit, s.ingredients])
+      const l = labels.get(version) ?? { label: s, servings: 0, days: new Set<string>() }
+      labels.set(version, l)
+      l.servings += i.servings
+      l.days.add(i.date)
+      const at = local(i.takenAt)
       const row = {
+        product: keyOf(s.supplementId),
         name: s.name,
         servings: i.servings,
-        ...(at.date === i.date ? { time: `${String(Math.floor(at.minutes / 60)).padStart(2, '0')}:${String(at.minutes % 60).padStart(2, '0')}` } : {}),
         ...(i.scheduledTime ? { planned_time: i.scheduledTime } : {}),
+        // the app stamps the tap, not the swallow; a stamp from another day says nothing about this one
+        ...(at.date === i.date ? { logged_at: `${String(Math.floor(at.minutes / 60)).padStart(2, '0')}:${String(at.minutes % 60).padStart(2, '0')}` } : {}),
         ...(i.countsTowardTotals ? {} : { counts_toward_totals: false }),
         ...(i.notes ? { notes: i.notes } : {}),
       }
       days.set(i.date, [row, ...(days.get(i.date) ?? [])])
     }
-    const stack = await listStack(ctx.db, ctx.user, to)
     return {
       from,
       to,
-      timezone,
+      timezone: tz.timezone,
+      ...timezoneNote(tz),
       days: [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, taken]) => ({ date, taken })),
-      products: [...products.values()].map(({ label: l, servings, days: d }) => ({
-        name: l.name,
-        ...(l.brand ? { brand: l.brand } : {}),
-        days_taken: d.size,
-        servings: Math.round(servings * 100) / 100,
-        serving: `${l.servingQuantity} ${l.servingUnit}`,
-        // the label's amounts; one it does not state (a proprietary blend) stays out, it is not zero
-        per_serving: l.ingredients.map((g) => ({ name: g.name, ...(g.amount !== null ? { amount: g.amount, ...(g.unit ? { unit: g.unit } : {}) } : {}) })),
-      })),
-      routine: stack.map((x) => ({
-        name: x.supplement.name,
-        ...(x.supplement.brand ? { brand: x.supplement.brand } : {}),
-        ...(x.active ? {} : { paused: true }),
-        ...(x.schedule ? { times: x.schedule.times, days: x.schedule.days.length ? x.schedule.days.map((d) => WEEKDAYS[d]) : 'every day', servings: x.schedule.servings } : { schedule: null }),
-        added: localNow(x.createdAt, timezone, ctx.user.settings.dayStartHour).date,
-        ...(x.countsTowardTotals ? {} : { counts_toward_totals: false }),
-        ...(x.notes ? { notes: x.notes } : {}),
-      })),
-      note: 'Only what was logged: a day without an intake may be one the person forgot to log. routine is the plan as it is now (earlier versions are not kept) and says nothing about the days before `added`. time is missing when the intake was added on another day.',
+      products: [...labels.values()].map(({ label: l, servings, days: d }) => {
+        const taken = [...d].sort()
+        return {
+          product: keyOf(l.supplementId),
+          name: l.name,
+          ...(l.brand ? { brand: l.brand } : {}),
+          first_day: taken[0],
+          last_day: taken[taken.length - 1],
+          days_taken: d.size,
+          servings: Math.round(servings * 100) / 100,
+          serving: `${l.servingQuantity} ${l.servingUnit}`,
+          per_serving: l.ingredients.length ? l.ingredients.map(labelLine) : null,
+        }
+      }),
+      routine,
+      note: [
+        'Only what was logged: a day without an intake may be one the person forgot to log.',
+        'logged_at is when it was entered, which can be later than when it was taken; it is left out when that was not on the same day.',
+        'servings count servings of the size in `serving`, not capsules or scoops.',
+        'A product appears once per label, so a changed label gives two rows. per_serving null, or an ingredient without an amount, is unknown, not zero.',
+        'routine is the plan as it is now: earlier versions are not kept, and it says nothing about days before `added`.',
+      ].join(' '),
     }
   },
 })
