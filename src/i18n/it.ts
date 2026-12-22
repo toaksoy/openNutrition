@@ -734,7 +734,7 @@ const it: Record<MessageKey, string> = {
   'connect.asked': "Richiesto",
   'assistants.lifetime': "Valido per",
   'connect.read': "Vedere diario e progressi",
-  'connect.readSub': "Pasti, totali, obiettivi, storico, pasti salvati, ricette, alimenti e peso",
+  'connect.readSub': "Pasti, totali, obiettivi, storico, pasti salvati, ricette, alimenti, integratori e peso",
   'connect.write': "Registrare e modificare pasti",
   'connect.writeSub': "Alimenti e voci rapide, quantità, copie, pasti salvati, note del giorno, pesate e ricerche su Open Food Facts",
   'connect.delete': "Eliminare voci",

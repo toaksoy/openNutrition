@@ -715,7 +715,7 @@ const vi: Record<MessageKey, string> = {
   'connect.asked': "Đã yêu cầu",
   'assistants.lifetime': "Hiệu lực",
   'connect.read': "Xem nhật ký và tiến độ",
-  'connect.readSub': "Bữa ăn, tổng, mục tiêu, lịch sử, bữa đã lưu, công thức, thực phẩm và cân nặng",
+  'connect.readSub': "Bữa ăn, tổng, mục tiêu, lịch sử, bữa đã lưu, công thức, thực phẩm, thực phẩm bổ sung và cân nặng",
   'connect.write': "Ghi và sửa bữa ăn",
   'connect.writeSub': "Thực phẩm và mục nhanh, lượng, bản sao, bữa đã lưu, ghi chú ngày, lần cân và tìm kiếm trên Open Food Facts",
   'connect.delete': "Xóa mục",

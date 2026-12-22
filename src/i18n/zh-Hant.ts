@@ -722,7 +722,7 @@ const zhHant: Record<MessageKey, string> = {
   'connect.asked': "已請求",
   'assistants.lifetime': "有效期",
   'connect.read': "查看你的日記和進展",
-  'connect.readSub': "餐點、總量、目標、歷史、已儲存的餐、食譜、食物和體重",
+  'connect.readSub': "餐點、總量、目標、歷史、已儲存的餐、食譜、食物、補充品和體重",
   'connect.write': "記錄和編輯餐點",
   'connect.writeSub': "食物和快速記錄、份量、複製、已儲存的餐、當日備註、量體重和在 Open Food Facts 上搜尋",
   'connect.delete': "刪除記錄",

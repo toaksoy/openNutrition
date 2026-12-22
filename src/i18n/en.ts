@@ -733,7 +733,7 @@ const en = {
   'connect.asked': "Asked for",
   'assistants.lifetime': "Valid for",
   'connect.read': "See your diary and progress",
-  'connect.readSub': "Meals, totals, targets, history, saved meals, recipes, foods and weight",
+  'connect.readSub': "Meals, totals, targets, history, saved meals, recipes, foods, supplements and weight",
   'connect.write': "Log and edit meals",
   'connect.writeSub': "Foods and quick entries, amounts, copies, saved meals, day notes, weigh-ins and searches on Open Food Facts",
   'connect.delete': "Delete entries",

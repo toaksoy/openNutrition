@@ -13,6 +13,11 @@ import { POST as saveMeal } from '@/app/api/v1/saved-meals/route'
 import { POST as addWeight } from '@/app/api/v1/body-weights/route'
 import { PUT as fav } from '@/app/api/v1/favourites/[foodId]/route'
 import { POST as createRecipe } from '@/app/api/v1/recipes/route'
+import { POST as createSupplement } from '@/app/api/v1/supplements/route'
+import { DELETE as deleteSupplement } from '@/app/api/v1/supplements/[id]/route'
+import { POST as addStack } from '@/app/api/v1/stack/route'
+import { PATCH as patchStack } from '@/app/api/v1/stack/[id]/route'
+import { POST as logIntake } from '@/app/api/v1/intakes/route'
 import { users, diaryEntries, foods, supplementIntakes } from '@/db/schema'
 import { getDay } from '@/modules/diary/service'
 import { clearBarcodeCaches, contributeFood, upsertFoods } from '@/modules/foods/service'
@@ -92,7 +97,7 @@ describe('read tools', () => {
     it('a read-only connection sees exactly the read tools, each marked read-only', async () => {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name).sort()).toEqual(
-        ['compare_nutrition', 'get_body_metrics', 'get_day', 'get_diary_entry', 'get_eating_patterns', 'get_food', 'get_nutrient_report', 'get_nutrition_history', 'get_targets', 'list_my_foods', 'list_recipes', 'list_saved_meals', 'lookup_barcode', 'search_foods'].sort(),
+        ['compare_nutrition', 'get_body_metrics', 'get_day', 'get_diary_entry', 'get_eating_patterns', 'get_food', 'get_nutrient_report', 'get_nutrition_history', 'get_supplements', 'get_targets', 'list_my_foods', 'list_recipes', 'list_saved_meals', 'lookup_barcode', 'search_foods'].sort(),
       )
       for (const t of tools) {
         expect(t.annotations, t.name).toMatchObject({ readOnlyHint: true, destructiveHint: false })
@@ -305,6 +310,74 @@ describe('read tools', () => {
     it('get_body_metrics: weigh-ins and measurements', async () => {
       const r = await callTool(client, 'get_body_metrics', { from: '2026-12-01', to: '2026-12-14' })
       expect(r.data.weights).toEqual([{ date: '2026-12-13', weight_kg: 82.4 }])
+    })
+
+    describe('get_supplements', () => {
+      const ing = (name: string, amount: number | null, unit: string | null) => ({ name, amount, unit, amountBasis: 'ingredient' })
+      const product = async (cookie: string, name: string, ingredients: unknown[], category = 'other') =>
+        (await call(createSupplement, 'POST', '/x', { cookie, body: { brand: 'Acme', name, category, form: 'capsule', servingQuantity: 2, servingUnit: 'capsule', ingredients } })).json.supplement.id as string
+      const take = (cookie: string, body: Record<string, unknown>) => call(logIntake, 'POST', '/x', { cookie, body: { servings: 1, ...body } })
+      let creatine: string, blend: string
+
+      beforeAll(async () => {
+        creatine = await product(alice.cookie, 'Creatine', [ing('Creatine monohydrate', 5, 'g')], 'creatine')
+        blend = await product(alice.cookie, 'Night blend', [ing('Magnesium', 200, 'mg'), ing('Proprietary blend', null, null)])
+        await call(addStack, 'POST', '/x', { cookie: alice.cookie, body: { supplementId: creatine, schedule: { times: ['08:00'], days: [], servings: 1 } } })
+        const paused = await call(addStack, 'POST', '/x', { cookie: alice.cookie, body: { supplementId: blend, schedule: { times: ['22:00'], days: [1, 3], servings: 2 }, countsTowardTotals: false, notes: 'not with coffee' } })
+        await call(patchStack, 'PATCH', '/x', { cookie: alice.cookie, params: { id: paused.json.item?.id ?? paused.json.id }, body: { active: false } })
+        // 07:05 UTC is 08:05 in Zurich; 23:30 UTC on the 13th is already the 14th there
+        await take(alice.cookie, { supplementId: creatine, date: '2026-12-13', takenAt: '2026-12-13T07:05:00Z', scheduledTime: '08:00' })
+        await take(alice.cookie, { supplementId: creatine, date: '2026-12-14', takenAt: '2026-12-13T23:30:00Z', servings: 0.5 })
+        await take(alice.cookie, { supplementId: blend, date: '2026-12-14', takenAt: '2026-12-14T21:00:00Z', servings: 2, notes: 'late' })
+        // added afterwards for an earlier day: the stamp is when it was added, not when it was taken
+        await take(alice.cookie, { supplementId: creatine, date: '2026-12-11', takenAt: '2026-12-15T10:00:00Z' })
+        const secret = await product(bob.cookie, 'Bob secret pill', [ing('Secret', 1, 'mg')])
+        await call(addStack, 'POST', '/x', { cookie: bob.cookie, body: { supplementId: secret } })
+        await take(bob.cookie, { supplementId: secret, date: '2026-12-14', takenAt: '2026-12-14T08:00:00Z' })
+      })
+
+      it('says what was taken each day, in the person\'s own time, and never whose else', async () => {
+        const r = await callTool(client, 'get_supplements', { from: '2026-12-10', to: '2026-12-14' })
+        expect(r.isError).toBe(false)
+        expect(r.data).toMatchObject({ from: '2026-12-10', to: '2026-12-14', timezone: 'Europe/Zurich' })
+        expect(r.data.days).toEqual([
+          { date: '2026-12-11', taken: [{ name: 'Creatine', servings: 1 }] },
+          { date: '2026-12-13', taken: [{ name: 'Creatine', servings: 1, time: '08:05', planned_time: '08:00' }] },
+          { date: '2026-12-14', taken: [{ name: 'Creatine', servings: 0.5, time: '00:30' }, { name: 'Night blend', servings: 2, time: '22:00', counts_toward_totals: false, notes: 'late' }] },
+        ])
+        expect(JSON.stringify(r.data)).not.toMatch(/Bob|Secret/)
+      })
+
+      it('sums each product and keeps an unstated amount unknown', async () => {
+        const { data } = await callTool(client, 'get_supplements', { from: '2026-12-10', to: '2026-12-14' })
+        const by = (n: string) => data.products.find((p: { name: string }) => p.name === n)
+        expect(by('Creatine')).toEqual({ name: 'Creatine', brand: 'Acme', days_taken: 3, servings: 2.5, serving: '2 capsule', per_serving: [{ name: 'Creatine monohydrate', amount: 5, unit: 'g' }] })
+        expect(by('Night blend').per_serving).toEqual([{ name: 'Magnesium', amount: 200, unit: 'mg' }, { name: 'Proprietary blend' }])
+      })
+
+      it('gives the routine, paused products included', async () => {
+        const { data } = await callTool(client, 'get_supplements', { from: 'yesterday', to: 'today' })
+        expect(data.days).toEqual([])
+        expect(data.routine).toEqual([
+          { name: 'Creatine', brand: 'Acme', times: ['08:00'], days: 'every day', servings: 1, added: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+          { name: 'Night blend', brand: 'Acme', paused: true, times: ['22:00'], days: ['mon', 'wed'], servings: 2, added: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), counts_toward_totals: false, notes: 'not with coffee' },
+        ])
+      })
+
+      it('still names a product that was deleted since', async () => {
+        const gone = await product(alice.cookie, 'Old pills', [])
+        await take(alice.cookie, { supplementId: gone, date: '2026-12-01', takenAt: '2026-12-01T08:00:00Z' })
+        await call(deleteSupplement, 'DELETE', '/x', { cookie: alice.cookie, params: { id: gone } })
+        const { data } = await callTool(client, 'get_supplements', { from: '2026-12-01', to: '2026-12-01' })
+        expect(data.days).toEqual([{ date: '2026-12-01', taken: [{ name: 'Old pills', servings: 1, time: '09:00' }] }])
+      })
+
+      it('takes 92 days at most', async () => {
+        expect((await callTool(client, 'get_supplements', { from: '2026-09-15', to: '2026-12-15' })).isError).toBe(false)
+        const r = await callTool(client, 'get_supplements', { from: '2026-09-14', to: '2026-12-15' })
+        expect(r.isError).toBe(true)
+        expect(r.text).toMatch(/^invalid_range/)
+      })
     })
   })
 })
