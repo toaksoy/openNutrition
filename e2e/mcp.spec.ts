@@ -130,6 +130,8 @@ test.describe('consent screen and Settings', () => {
     const dialog = page.getByRole('dialog')
     const submit = dialog.getByRole('button', { name: /Token for a local tool|Loading/ })
     await submit.click()
+    // Escape only counts as "while pending" once the request is
+    await expect(submit).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeVisible()
     await expect(submit).toBeDisabled()
