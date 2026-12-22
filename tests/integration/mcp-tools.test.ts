@@ -352,7 +352,7 @@ describe('read tools', () => {
       it('sums each product and keeps an unstated amount unknown', async () => {
         const { data } = await callTool(client, 'get_supplements', { from: '2026-12-10', to: '2026-12-14' })
         const by = (n: string) => data.products.find((p: { name: string }) => p.name === n)
-        expect(by('Creatine')).toEqual({ product: 's1', name: 'Creatine', brand: 'Acme', first_day: '2026-12-11', last_day: '2026-12-14', days_taken: 3, servings: 2.5, serving: '2 capsule', per_serving: [{ name: 'Creatine monohydrate', amount: 5, unit: 'g' }] })
+        expect(by('Creatine')).toEqual({ product: 's1', name: 'Creatine', brand: 'Acme', first_day: '2026-12-11', last_day: '2026-12-14', days_taken: 3, servings: 2.5, serving: '2 capsule', per_serving: [{ name: 'Creatine monohydrate', amount: 5, unit: 'g' }], counted_per_serving: {} })
         expect(by('Night blend').per_serving).toEqual([{ name: 'Magnesium', amount: 200, unit: 'mg' }, { name: 'Proprietary blend' }])
       })
 
@@ -361,8 +361,8 @@ describe('read tools', () => {
         expect(data.days).toEqual([])
         const added = expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)
         expect(data.routine).toEqual([
-          { product: 's1', name: 'Creatine', brand: 'Acme', times: ['08:00'], days: 'every day', servings: 1, serving: '2 capsule', added },
-          { product: 's2', name: 'Night blend', brand: 'Acme', paused: true, times: ['22:00'], days: ['mon', 'wed'], servings: 2, serving: '2 capsule', added, counts_toward_totals: false, notes: 'not with coffee' },
+          { product: 's1', name: 'Creatine', brand: 'Acme', times: ['08:00'], days: 'every day', servings_per_dose: 1, serving: '2 capsule', added },
+          { product: 's2', name: 'Night blend', brand: 'Acme', paused: true, times: ['22:00'], days: ['mon', 'wed'], servings_per_dose: 2, serving: '2 capsule', added, counts_toward_totals: false, notes: 'not with coffee' },
         ])
       })
 
@@ -400,6 +400,19 @@ describe('read tools', () => {
         const { data } = await callTool(client, 'get_supplements', { from: '2026-12-01', to: '2026-12-01' })
         expect(data.days).toEqual([{ date: '2026-12-01', taken: [{ product: 's3', name: 'Old pills', servings: 1, logged_at: '09:00' }] }])
         expect(data.products[0].per_serving).toBeNull()
+        expect(data.products[0]).not.toHaveProperty('counted_per_serving')
+      })
+
+      it('gives what the app counts: one row per nutrient, and nothing it cannot convert', async () => {
+        const id = await product(alice.cookie, 'Mixed', [
+          { name: 'Magnesium', amount: 200, unit: 'mg', amountBasis: 'nutrient', nutrientCode: 'magnesium' },
+          { name: 'Magnesium citrate', amount: 1250, unit: 'mg', amountBasis: 'compound', nutrientCode: 'magnesium', declaredElemental: { amount: 200, unit: 'mg' } },
+          { name: 'Vitamin A', amount: 5000, unit: 'IU', amountBasis: 'nutrient', nutrientCode: 'vitamin_a' },
+        ])
+        await take(alice.cookie, { supplementId: id, date: '2026-11-10', takenAt: '2026-11-10T08:00:00Z' })
+        const { data } = await callTool(client, 'get_supplements', { from: '2026-11-10', to: '2026-11-10' })
+        expect(data.products[0].per_serving).toHaveLength(3)
+        expect(data.products[0].counted_per_serving).toEqual({ magnesium_mg: 200 })
       })
 
       it('takes 92 days at most', async () => {
