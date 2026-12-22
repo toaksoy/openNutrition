@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { diaryEntries, type MacroTargets, type SupplementSnapshot } from '@/db/schema'
 import { normalizeBarcode } from '@/lib/barcode'
 import { DRI_CODES } from '@/lib/nutrients/dri'
-import { isNutrientCode, type NutrientCode, type NutrientMap } from '@/lib/nutrients/registry'
+import { isNutrientCode } from '@/lib/nutrients/registry'
 import { localNow } from '@/lib/userToday'
 import { targetsFor } from '@/modules/account/service'
 import { history, listMeasurements, listWeights, nutrientReport, nutrientSources, patterns, rangeAverages } from '@/modules/analytics/service'
@@ -374,7 +374,7 @@ export const supplementsTool = defineTool({
   name: 'get_supplements',
   title: 'Supplements taken',
   description:
-    'Supplements for a date range (up to 92 days): what was logged each day, each product\'s label per serving, and the routine (what the person plans to take and when). Use for "did I take my creatine today", "which days did I miss" or "what do I take tonight". `product` links the three lists. For how much of a nutrient came from supplements use `nutrients_total`, the sum over all products (a multivitamin adds to the same nutrient). get_day and get_nutrient_report already include it for intakes that count toward totals, so do not add it to them. A label line the app cannot count is in none of these, even when they list that nutrient.',
+    'Supplements for a date range (up to 92 days): what was logged each day, each product\'s label per serving, and the routine (what the person plans to take and when). Use for "did I take my creatine today", "which days did I miss" or "what do I take tonight". `product` links the three lists. For nutrient sums use `counted_per_serving`: get_day and get_nutrient_report already include it for intakes that count toward totals, so do not add it to them. A label line that is not in it is in neither, even when they list that nutrient.',
   scope: 'nutrition:read',
   annotations: READ,
   input: z.object(rangeInput),
@@ -401,10 +401,8 @@ export const supplementsTool = defineTool({
     // one row per label: after an edit, the servings before it keep the amounts they had
     const labels = new Map<string, { label: SupplementSnapshot; servings: number; days: Set<string> }>()
     const days = new Map<string, Record<string, unknown>[]>()
-    const total: NutrientMap = {}
     for (const i of intakes) {
       const s = i.snapshot
-      for (const [code, v] of Object.entries(i.nutrients) as [NutrientCode, number][]) total[code] = (total[code] ?? 0) + v
       const version = JSON.stringify([s.supplementId, s.servingQuantity, s.servingUnit, s.ingredients])
       const l = labels.get(version) ?? { label: s, servings: 0, days: new Set<string>() }
       labels.set(version, l)
@@ -429,7 +427,6 @@ export const supplementsTool = defineTool({
       timezone: tz.timezone,
       ...timezoneNote(tz),
       days: [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, taken]) => ({ date, taken })),
-      nutrients_total: allNutrients(total),
       products: [...labels.values()].map(({ label: l, servings, days: d }) => {
         const taken = [...d].sort()
         return {
@@ -451,7 +448,6 @@ export const supplementsTool = defineTool({
         'Only what was logged: a day without an intake may be one the person forgot to log.',
         'logged_at is when it was entered, which can be later than when it was taken; it is left out when that was not on the same day. With a day start set in the app, a time before it is the night after that date.',
         'servings count servings of the size in `serving`, not capsules or scoops; servings_per_dose is taken at each of the times.',
-        'nutrients_total covers every intake in the range, also those with counts_toward_totals false; a nutrient missing there is unknown, not zero.',
         'per_serving is the label as written: two lines can be the same nutrient, so do not add them up.',
         '`product` keys hold within this answer only.',
         'A product appears once per label, so a changed label gives two rows. per_serving null, or an ingredient without an amount, is unknown, not zero.',

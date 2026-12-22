@@ -409,14 +409,10 @@ describe('read tools', () => {
           { name: 'Magnesium citrate', amount: 1250, unit: 'mg', amountBasis: 'compound', nutrientCode: 'magnesium', declaredElemental: { amount: 200, unit: 'mg' } },
           { name: 'Vitamin A', amount: 5000, unit: 'IU', amountBasis: 'nutrient', nutrientCode: 'vitamin_a' },
         ])
-        const multi = await product(alice.cookie, 'Multi', [{ name: 'Magnesium', amount: 80, unit: 'mg', amountBasis: 'nutrient', nutrientCode: 'magnesium' }, { name: 'Zinc', amount: 15, unit: 'mg', amountBasis: 'nutrient', nutrientCode: 'zinc' }])
-        await take(alice.cookie, { supplementId: multi, date: '2026-11-09', takenAt: '2026-11-09T08:00:00Z', countsTowardTotals: false })
-        await take(alice.cookie, { supplementId: id, date: '2026-11-10', takenAt: '2026-11-10T08:00:00Z', servings: 2 })
-        const { data } = await callTool(client, 'get_supplements', { from: '2026-11-09', to: '2026-11-10' })
+        await take(alice.cookie, { supplementId: id, date: '2026-11-10', takenAt: '2026-11-10T08:00:00Z' })
+        const { data } = await callTool(client, 'get_supplements', { from: '2026-11-10', to: '2026-11-10' })
         expect(data.products[0].per_serving).toHaveLength(3)
         expect(data.products[0].counted_per_serving).toEqual({ magnesium_mg: 200 })
-        // over both products: 2 x 200 and 80
-        expect(data.nutrients_total).toEqual({ magnesium_mg: 480, zinc_mg: 15 })
       })
 
       it('takes 92 days at most', async () => {
