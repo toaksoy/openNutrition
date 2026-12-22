@@ -14,11 +14,12 @@ import { listMyServings } from '@/modules/foods/servings'
 import { findLocalBarcode, getFood, searchFoods, searchSchema, type Food } from '@/modules/foods/service'
 import { searchKey } from '@/modules/foods/text'
 import { getOwnRecipe, listRecipes, recipeDto, snapshotFromRecipe } from '@/modules/recipes/service'
+import { supplementContribution } from '@/modules/supplements/normalize'
 import { listIntakes, listStack } from '@/modules/supplements/service'
 import { notFound } from '@/server/http'
 import { todayOf, type ToolCtx } from '../context'
 import { dateInput, resolveDate } from '../dates'
-import { formatNutrients } from '../format'
+import { allNutrients, formatNutrients } from '../format'
 import { defineTool, type ToolAnnotations } from '../tool'
 import { entryOut, foodOut, idInput, nutrientsDiff, rangeInput, remainingOut, resolveRange, servingsOut, targetsOut, totalsOut, unitsFor } from './shape'
 
@@ -373,7 +374,7 @@ export const supplementsTool = defineTool({
   name: 'get_supplements',
   title: 'Supplements taken',
   description:
-    'Supplements for a date range (up to 92 days): what was logged each day, each product\'s label per serving, and the routine (what the person plans to take and when). Use for "did I take my creatine today", "which days did I miss" or "what do I take tonight". `product` links the three lists. Do not add these amounts to get_day or get_nutrient_report: the tracked nutrients of intakes that count toward totals are already in their numbers. Those tools do not show every ingredient, so look here for one they leave out.',
+    'Supplements for a date range (up to 92 days): what was logged each day, each product\'s label per serving, and the routine (what the person plans to take and when). Use for "did I take my creatine today", "which days did I miss" or "what do I take tonight". `product` links the three lists. For nutrient sums use `counted_per_serving`: get_day and get_nutrient_report already include it for intakes that count toward totals, so do not add it to them. A label line that is not in it is in neither, even when they list that nutrient.',
   scope: 'nutrition:read',
   annotations: READ,
   input: z.object(rangeInput),
@@ -391,7 +392,7 @@ export const supplementsTool = defineTool({
       name: x.supplement.name,
       ...(x.supplement.brand ? { brand: x.supplement.brand } : {}),
       ...(x.active ? {} : { paused: true }),
-      ...(x.schedule ? { times: x.schedule.times, days: x.schedule.days.length ? x.schedule.days.map((d) => WEEKDAYS[d]) : 'every day', servings: x.schedule.servings } : { schedule: null }),
+      ...(x.schedule ? { times: x.schedule.times, days: x.schedule.days.length ? x.schedule.days.map((d) => WEEKDAYS[d]) : 'every day', servings_per_dose: x.schedule.servings } : { schedule: null }),
       serving: `${x.supplement.servingQuantity} ${x.supplement.servingUnit}`,
       added: local(x.createdAt).date,
       ...(x.countsTowardTotals ? {} : { counts_toward_totals: false }),
@@ -438,13 +439,17 @@ export const supplementsTool = defineTool({
           servings: Math.round(servings * 100) / 100,
           serving: `${l.servingQuantity} ${l.servingUnit}`,
           per_serving: l.ingredients.length ? l.ingredients.map(labelLine) : null,
+          // the app's own sum: one row per nutrient, and only amounts it can convert exactly
+          ...(l.ingredients.length ? { counted_per_serving: allNutrients(supplementContribution(l, 1).nutrients) } : {}),
         }
       }),
       routine,
       note: [
         'Only what was logged: a day without an intake may be one the person forgot to log.',
-        'logged_at is when it was entered, which can be later than when it was taken; it is left out when that was not on the same day.',
-        'servings count servings of the size in `serving`, not capsules or scoops.',
+        'logged_at is when it was entered, which can be later than when it was taken; it is left out when that was not on the same day. With a day start set in the app, a time before it is the night after that date.',
+        'servings count servings of the size in `serving`, not capsules or scoops; servings_per_dose is taken at each of the times.',
+        'per_serving is the label as written: two lines can be the same nutrient, so do not add them up.',
+        '`product` keys hold within this answer only.',
         'A product appears once per label, so a changed label gives two rows. per_serving null, or an ingredient without an amount, is unknown, not zero.',
         'routine is the plan as it is now: earlier versions are not kept, and it says nothing about days before `added`.',
       ].join(' '),
