@@ -136,6 +136,41 @@ describe('OAuth routes', () => {
       expect(rv.status).toBe(200)
     })
 
+    it('with MCP_PUBLIC_URL the assistant uses that address and the person stays on APP_URL', async () => {
+      const PUB = 'https://mcp.example.net'
+      process.env.MCP_PUBLIC_URL = PUB + '/'
+      resetConfig()
+      try {
+        expect((await call(prm, 'GET', '/x')).json).toMatchObject({ resource: PUB + '/mcp', authorization_servers: [PUB] })
+        expect((await call(asm, 'GET', '/x')).json).toMatchObject({ issuer: PUB, authorization_endpoint: APP + '/api/oauth/authorize', token_endpoint: PUB + '/api/oauth/token', registration_endpoint: PUB + '/api/oauth/register', revocation_endpoint: PUB + '/api/oauth/revoke' })
+        const anon = await mcpPost(new Request(PUB + '/mcp', { method: 'POST', body: '{}' }))
+        expect(anon.headers.get('www-authenticate')).toContain(`resource_metadata="${PUB}/.well-known/oauth-protected-resource/mcp"`)
+
+        const cb = 'https://claude.ai/api/mcp/auth_callback'
+        const reg = await call(register, 'POST', '/api/oauth/register', { body: { client_name: 'Claude', redirect_uris: [cb] } })
+        const { verifier, challenge } = pkce()
+        const ask = (resource: string) => call(authorize, 'GET', '/api/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg.json.client_id, redirect_uri: cb, code_challenge: challenge, code_challenge_method: 'S256', state: 's2', scope: 'nutrition:read', resource }))
+        expect((await ask(APP + '/mcp')).status).toBe(400)
+        const consent = new URL((await ask(PUB + '/mcp')).headers.get('location')!)
+        expect(consent.origin).toBe(APP)
+        const id = consent.pathname.split('/').pop()!
+        const ok = await call(connectApprove, 'POST', '/x', { cookie: alice.cookie, params: { id }, body: { scopes: ['nutrition:read'], days: 90 } })
+        const back = new URL(ok.json.redirect)
+        expect(back.searchParams.get('iss')).toBe(PUB)
+        const t = await form(token, { grant_type: 'authorization_code', code: back.searchParams.get('code')!, code_verifier: verifier, redirect_uri: cb, client_id: reg.json.client_id, resource: PUB + '/mcp' })
+        const access = (await t.json()).access_token
+        expect(await verifyAccessToken(h.db, access)).not.toBeNull()
+        // empty means unset, and a token belongs to the address it was issued for
+        process.env.MCP_PUBLIC_URL = ''
+        resetConfig()
+        expect(issuer()).toBe(APP)
+        expect(await verifyAccessToken(h.db, access)).toBeNull()
+      } finally {
+        delete process.env.MCP_PUBLIC_URL
+        resetConfig()
+      }
+    })
+
     it('token errors are RFC 6749 JSON, never stored by a cache', async () => {
       const r = await form(token, { grant_type: 'authorization_code', code: 'nope', client_id: 'x', code_verifier: 'v'.repeat(43) })
       expect(r.status).toBe(400)

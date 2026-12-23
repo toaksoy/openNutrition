@@ -34,6 +34,9 @@ const schema = z.object({
 
   /** MCP endpoint (/mcp) and its OAuth sign-in for AI assistants: off unless set (docs/MCP.md). */
   MCP_ENABLED: bool(false),
+  /** Address the assistants use when it is not APP_URL (e.g. the app is on a private network and only
+   * /mcp and the OAuth machine endpoints are public). Sign-in and consent stay on APP_URL. */
+  MCP_PUBLIC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url({ protocol: /^https?$/ }).optional()),
   /** Browser origins allowed to call /mcp (e.g. a local MCP Inspector), comma separated. APP_URL's origin always is. */
   MCP_ALLOWED_ORIGINS: z.string().optional(),
 

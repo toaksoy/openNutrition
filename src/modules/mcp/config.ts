@@ -1,5 +1,5 @@
-// The MCP endpoint's switch and addresses. Everything derives from APP_URL, which must be the
-// public https address the assistants reach (see docs/MCP.md for reverse proxies).
+// The MCP endpoint's switch and addresses. Everything derives from APP_URL, or for what the
+// assistants' servers call from MCP_PUBLIC_URL when it is set (see docs/MCP.md for reverse proxies).
 import { config } from '@/server/config'
 
 /** On only with MCP_ENABLED and a server that has sign-in (consent needs a signed-in person). */
@@ -8,9 +8,16 @@ export function mcpEnabled(): boolean {
   return c.MCP_ENABLED && c.LOGIN_REQUIRED
 }
 
-/** The OAuth issuer: APP_URL without a trailing slash (a path, if any, is kept). */
+const trimSlash = (url: string) => url.replace(/\/+$/, '')
+
+/** Where people sign in and allow an assistant: APP_URL without a trailing slash (a path, if any, is kept). */
+export function appUrl(): string {
+  return trimSlash(config().APP_URL)
+}
+
+/** The OAuth issuer, as the assistants reach it: MCP_PUBLIC_URL, else APP_URL. */
 export function issuer(): string {
-  return config().APP_URL.replace(/\/+$/, '')
+  return trimSlash(config().MCP_PUBLIC_URL ?? config().APP_URL)
 }
 
 /** The MCP endpoint, which is also the OAuth resource (token audience). */

@@ -1,6 +1,6 @@
 // Discovery documents: RFC 9728 (this resource and who issues its tokens) and RFC 8414 (the
 // authorization server). Served under /.well-known (next.config.ts rewrites to the routes).
-import { issuer, resourceUrl } from '../config'
+import { appUrl, issuer, resourceUrl } from '../config'
 import { MCP_SCOPES } from '../scopes'
 
 export function protectedResourceMetadata() {
@@ -18,7 +18,8 @@ export function authorizationServerMetadata() {
   const i = issuer()
   return {
     issuer: i,
-    authorization_endpoint: `${i}/api/oauth/authorize`,
+    // the person's browser opens this one; the rest is called by the assistant's servers
+    authorization_endpoint: `${appUrl()}/api/oauth/authorize`,
     token_endpoint: `${i}/api/oauth/token`,
     registration_endpoint: `${i}/api/oauth/register`,
     revocation_endpoint: `${i}/api/oauth/revoke`,

@@ -123,6 +123,7 @@ them too. Protect the rest of the site as you like.
 | Variable | Default | What it does |
 |---|---|---|
 | `MCP_ENABLED` | `false` | Switches `/mcp` and the assistant sign-in on |
+| `MCP_PUBLIC_URL` | empty | The assistants' address when it differs from `APP_URL`: they use `<MCP_PUBLIC_URL>/mcp`, while sign-in and consent stay on `APP_URL`. Changing it means connecting every assistant again |
 | `MCP_ALLOWED_ORIGINS` | empty | Browser origins allowed to call `/mcp` directly, e.g. `http://localhost:6274` for the MCP Inspector. Assistants call from their servers and need nothing here |
 
 Everything else comes from `APP_URL`. Limits (per process, like the app's other limits), per address: 20 new
