@@ -736,7 +736,7 @@ const de: Record<MessageKey, string> = {
   'connect.read': "Tagebuch und Fortschritt sehen",
   'connect.readSub': "Mahlzeiten, Summen, Ziele, Verlauf, gespeicherte Mahlzeiten, Rezepte, Lebensmittel, Supplements und Gewicht",
   'connect.write': "Mahlzeiten eintragen und ändern",
-  'connect.writeSub': "Lebensmittel und Schnelleinträge, Mengen, Kopien, gespeicherte Mahlzeiten, Tagesnotizen, Wiegungen und Suchen bei Open Food Facts",
+  'connect.writeSub': "Lebensmittel und Schnelleinträge, Mengen, Kopien, gespeicherte Mahlzeiten, neue Rezepte, Tagesnotizen, Wiegungen und Suchen bei Open Food Facts",
   'connect.delete': "Einträge löschen",
   'connect.deleteSub': "Tagebucheinträge und gespeicherte Mahlzeiten",
   'connect.targets': "Ziele ändern",

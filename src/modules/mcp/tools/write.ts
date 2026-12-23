@@ -24,7 +24,11 @@ import {
   type DiaryEntry,
 } from '@/modules/diary/service'
 import { offCountryTag } from '@/lib/offCountry'
-import { contributeFood, contributionSchema, lookupBarcode, searchExternal, updateContribution } from '@/modules/foods/service'
+import { nutrientsFor } from '@/lib/nutrients/calc'
+import { ConversionError } from '@/lib/nutrients/units'
+import { basisFromSnapshot, snapshotFromFood } from '@/modules/diary/snapshot'
+import { contributeFood, contributionSchema, getFood, lookupBarcode, searchExternal, updateContribution } from '@/modules/foods/service'
+import { createRecipe, getOwnRecipe, recipeDto } from '@/modules/recipes/service'
 import { config } from '@/server/config'
 import { HttpError, limit, notFound } from '@/server/http'
 import { runOnce } from '@/server/idempotency'
@@ -35,8 +39,8 @@ import { MAIN_CODES, NUTRIENT_FIELDS, fieldName, formatNutrients } from '../form
 import { logSafe } from '../log'
 import { ToolError } from '../result'
 import { defineTool, type ToolAnnotations } from '../tool'
-import { dayView, INVALID_BARCODE } from './read'
-import { entryOut, foodOut, idInput, idsInput } from './shape'
+import { dayView, INVALID_BARCODE, recipeOut } from './read'
+import { entryOut, foodOut, idInput, idsInput, totalsOut, unitsFor } from './shape'
 
 const WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
 /** changes that land in the same state when repeated (rename, set a note, set a weight) */
@@ -87,22 +91,21 @@ async function withMeals<T>(ctx: ToolCtx, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-class Preview extends Error {
-  constructor(public rows: DiaryEntry[]) {
+class Preview<T> extends Error {
+  constructor(public result: T) {
     super('preview')
   }
 }
 /** Run a write inside a transaction that is always rolled back: what would be saved. */
-async function preview(db: Db, fn: (tx: Db) => Promise<DiaryEntry[]>): Promise<DiaryEntry[]> {
+async function preview<T>(db: Db, fn: (tx: Db) => Promise<T>): Promise<T> {
   try {
-    await db.transaction(async (tx) => {
+    return await db.transaction(async (tx): Promise<T> => {
       throw new Preview(await fn(tx as unknown as Db))
     })
   } catch (e) {
-    if (e instanceof Preview) return e.rows
+    if (e instanceof Preview) return e.result as T
     throw e
   }
-  return []
 }
 
 /** The same JSON for the same input, whatever the key order (for request_id fingerprints). */
@@ -402,6 +405,72 @@ export const updateSavedMealTool = defineTool({
   },
 })
 
+/** Every ingredient that cannot be used, named in one answer, so the assistant can fix them all at once. */
+async function checkIngredients(ctx: ToolCtx, list: { food_id: string; amount: number; unit: string }[]) {
+  const problems: string[] = []
+  for (const [i, ing] of list.entries()) {
+    let name = ing.food_id
+    try {
+      const snapshot = snapshotFromFood(await getFood(ctx.db, ctx.user.id, ing.food_id))
+      name = snapshot.name
+      try {
+        nutrientsFor(basisFromSnapshot(snapshot), { amount: ing.amount, unit: ing.unit })
+      } catch (e) {
+        if (!(e instanceof ConversionError)) throw e
+        problems.push(`ingredient ${i + 1} (${name}): ${e.message}. Units: ${unitsFor(snapshot).join(', ')}`)
+      }
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e
+      problems.push(`ingredient ${i + 1} (${name}): no such food, use an id from search_foods`)
+    }
+  }
+  if (problems.length) throw new ToolError('invalid_ingredients', `${problems.join('; ')}. Nothing was saved.`)
+}
+
+export const createRecipeTool = defineTool({
+  name: 'create_recipe',
+  title: 'Create a recipe',
+  description:
+    'Create a recipe from catalogue foods; its nutrients are calculated from the ingredients, never typed in. Find each ingredient with search_foods (or list_my_foods, search_food_online) and use its id and one of its units; for household measures without a matching unit, convert to g or ml and say so. Ask when a match or an amount is unclear, and never leave an ingredient out silently. First call with dry_run: true, show the person the matched foods, amounts, portions and nutrients, and save only after they agree. This does not log anything: use log_foods with the recipe id for that.',
+  scope: 'nutrition:write',
+  annotations: WRITE,
+  input: z.object({
+    name: z.string().trim().min(1).max(120),
+    servings: z.number().positive().max(100).describe('How many portions the whole recipe makes'),
+    ingredients: z
+      .array(z.object({ food_id: idInput('food'), amount: z.number().positive().max(100000).describe('For the whole recipe, not per portion'), unit: z.string().trim().min(1).max(40).describe('One of the food\'s units: g, ml, serving, serving:<id>, ...') }))
+      .min(1)
+      .max(60),
+    cooked_weight_g: z.number().positive().max(100000).optional().describe('Weight of the finished dish, only when the person weighed it; without it the ingredient weights are added up'),
+    notes: z.string().max(4000).optional().describe('Preparation steps or other notes'),
+    request_id: requestId,
+    dry_run: dryRun,
+  }),
+  run: async (ctx, input) => {
+    const create = async (c: ToolCtx) => {
+      await checkIngredients(c, input.ingredients)
+      const { id } = await createRecipe(c.db, c.user.id, {
+        name: input.name,
+        servings: input.servings,
+        cookedWeightG: input.cooked_weight_g,
+        notes: input.notes,
+        ingredients: input.ingredients.map((i) => ({ foodId: i.food_id, amount: i.amount, unit: i.unit })),
+      })
+      const { recipe, ingredients } = await getOwnRecipe(c.db, c.user.id, id)
+      const { nutrition } = recipeDto(recipe, ingredients)
+      // which totals are lower bounds because an ingredient does not state the value
+      const { totals: _t, ...completeness } = totalsOut({ totals: nutrition.total, flags: nutrition.flags, missing: nutrition.missing, count: ingredients.length })
+      return { ...recipeOut(recipe, ingredients), ...completeness }
+    }
+    if (input.dry_run) {
+      // the id is gone with the rollback: do not hand it out
+      const { id: _id, ...recipe } = await preview(ctx.db, (tx) => create({ ...ctx, db: tx }))
+      return { saved: false, dry_run: true, recipe }
+    }
+    return once(ctx, 'create_recipe', input, async (c) => ({ saved: true, recipe: await create(c) }))
+  },
+})
+
 export const dayNoteTool = defineTool({
   name: 'set_day_note',
   title: 'Day note',
@@ -527,5 +596,5 @@ export const searchFoodOnlineTool = defineTool({
   },
 })
 
-export const WRITE_TOOLS = [logFoodsTool, logQuickTool, logSavedMealTool, updateEntryTool, copyTool, saveMealTool, updateSavedMealTool, dayNoteTool, weightTool, searchFoodOnlineTool, customFoodTool]
+export const WRITE_TOOLS = [logFoodsTool, logQuickTool, logSavedMealTool, updateEntryTool, copyTool, saveMealTool, updateSavedMealTool, createRecipeTool, dayNoteTool, weightTool, searchFoodOnlineTool, customFoodTool]
 

@@ -57,7 +57,7 @@ Such a token works only for the assistant address, never for the rest of the API
 | Permission | What the assistant may do |
 |---|---|
 | See your diary and progress (always) | Read meals, totals, targets, what is left today, history and averages, saved meals, recipes, your usual foods, the food catalogue, supplements, weight and measurements |
-| Log and edit meals | Log foods, quick entries and saved meals, change amounts ("I ate half"), move or copy entries, save meals, write day notes, record your weight, look up foods and barcodes on Open Food Facts (what it finds is stored in the shared catalogue, as the app does) |
+| Log and edit meals | Log foods, quick entries and saved meals, change amounts ("I ate half"), move or copy entries, save meals, create recipes, write day notes, record your weight, look up foods and barcodes on Open Food Facts (what it finds is stored in the shared catalogue, as the app does) |
 | Delete entries | Delete diary entries and saved meals |
 | Change your targets | Change your daily energy, protein and other targets |
 | Add foods to the shared catalogue | Add products to your server's catalogue. Everyone on the server finds them once the admin has checked them, so this is separate from logging |
@@ -196,6 +196,7 @@ Days are `YYYY-MM-DD`, or `today` / `yesterday` in the person's time zone (Setti
 | `update_diary_entry` | write | Amount, portion ("half"), meal, day, note; a quick entry's name and values |
 | `copy_diary_entries` | write | Chosen entries, or a whole day or meal, to another day or meal; says which entries of a removed meal it left out |
 | `save_meal` / `update_saved_meal` | write | Save logged entries as a meal; rename or refill it |
+| `create_recipe` | write | A recipe from catalogue foods, nutrients calculated from the ingredients; names every ingredient it cannot use |
 | `set_day_note` | write | The day's note |
 | `log_body_weight` | write | A weigh-in |
 | `delete_diary_entries` | delete | Entries by id, with `confirm: true`; answers with what was deleted |
@@ -204,12 +205,12 @@ Days are `YYYY-MM-DD`, or `today` / `yesterday` in the person's time zone (Setti
 | `save_custom_food` | catalogue | Add or change a product in the shared catalogue (waits for the admin's review); a change keeps what it leaves out. Switching between per 100 g and per 100 ml replaces the label values: give them again; servings and the package size are cleared unless you give them |
 
 `log_foods`, `log_quick_entry`, `log_saved_meal`, `update_diary_entry`, `copy_diary_entries`, `save_meal`,
-`save_custom_food`, `delete_diary_entries` and `delete_saved_meal` take an optional `request_id`: the same id again
+`create_recipe`, `save_custom_food`, `delete_diary_entries` and `delete_saved_meal` take an optional `request_id`: the same id again
 (a retry) answers with the first result instead of saving twice. `update_saved_meal`, `set_day_note` and
 `log_body_weight` set a value, so repeating them changes nothing; they take no `request_id`. `log_foods`,
-`log_quick_entry` and `log_saved_meal` take `dry_run: true` to preview without saving.
+`log_quick_entry`, `log_saved_meal` and `create_recipe` take `dry_run: true` to preview without saving.
 
-Not offered yet: logging supplements, starting or ending a fast, answering the weekly check-in, editing the meal
+Not offered yet: changing or deleting recipes, logging supplements, starting or ending a fast, answering the weekly check-in, editing the meal
 plan. Water can be logged as a quick entry in the `drinks` meal.
 
 ## How it works

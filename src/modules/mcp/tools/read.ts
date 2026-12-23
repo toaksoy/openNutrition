@@ -13,7 +13,7 @@ import { computeEntry, frequentFoods, getDay, listFavourites, listSavedMeals, re
 import { listMyServings } from '@/modules/foods/servings'
 import { findLocalBarcode, getFood, searchFoods, searchSchema, type Food } from '@/modules/foods/service'
 import { searchKey } from '@/modules/foods/text'
-import { getOwnRecipe, listRecipes, recipeDto, snapshotFromRecipe } from '@/modules/recipes/service'
+import { getOwnRecipe, listRecipes, recipeDto, snapshotFromRecipe, type Recipe, type RecipeIngredient } from '@/modules/recipes/service'
 import { supplementContribution } from '@/modules/supplements/normalize'
 import { listIntakes, listStack } from '@/modules/supplements/service'
 import { notFound } from '@/server/http'
@@ -307,6 +307,22 @@ export const savedMealsTool = defineTool({
   },
 })
 
+/** One recipe with its nutrients, ingredients and the units it can be logged in. */
+export function recipeOut(recipe: Recipe, ingredients: RecipeIngredient[]) {
+  const dto = recipeDto(recipe, ingredients)
+  return {
+    id: recipe.id,
+    name: recipe.name,
+    servings: recipe.servings,
+    ...(dto.nutrition.weightG ? { cooked_weight_g: Math.round(dto.nutrition.weightG) } : {}),
+    per_portion: formatNutrients(dto.nutrition.perServing),
+    total: formatNutrients(dto.nutrition.total),
+    units: unitsFor(snapshotFromRecipe(recipe, ingredients)),
+    ingredients: dto.ingredients.map((i) => ({ name: i.name, ...(i.brand ? { brand: i.brand } : {}), amount: i.amount, unit: i.unit })),
+    ...(recipe.notes ? { notes: recipe.notes } : {}),
+  }
+}
+
 export const recipesTool = defineTool({
   name: 'list_recipes',
   title: 'Recipes',
@@ -320,20 +336,7 @@ export const recipesTool = defineTool({
       return { items: list.map((r) => ({ id: r.id, name: r.name, servings: r.servings, per_portion: formatNutrients(r.nutrition.perServing) })) }
     }
     const { recipe, ingredients } = await getOwnRecipe(ctx.db, ctx.user.id, id)
-    const dto = recipeDto(recipe, ingredients)
-    return {
-      recipe: {
-        id: recipe.id,
-        name: recipe.name,
-        servings: recipe.servings,
-        ...(dto.nutrition.weightG ? { cooked_weight_g: Math.round(dto.nutrition.weightG) } : {}),
-        per_portion: formatNutrients(dto.nutrition.perServing),
-        total: formatNutrients(dto.nutrition.total),
-        units: unitsFor(snapshotFromRecipe(recipe, ingredients)),
-        ingredients: dto.ingredients.map((i) => ({ name: i.name, ...(i.brand ? { brand: i.brand } : {}), amount: i.amount, unit: i.unit })),
-        ...(recipe.notes ? { notes: recipe.notes } : {}),
-      },
-    }
+    return { recipe: recipeOut(recipe, ingredients) }
   },
 })
 

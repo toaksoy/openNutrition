@@ -18,7 +18,7 @@ import { DELETE as deleteSupplement, PUT as editSupplement } from '@/app/api/v1/
 import { POST as addStack } from '@/app/api/v1/stack/route'
 import { PATCH as patchStack } from '@/app/api/v1/stack/[id]/route'
 import { POST as logIntake } from '@/app/api/v1/intakes/route'
-import { users, diaryEntries, foods, supplementIntakes } from '@/db/schema'
+import { users, diaryEntries, foods, recipeIngredients, recipes, supplementIntakes } from '@/db/schema'
 import { getDay } from '@/modules/diary/service'
 import { clearBarcodeCaches, contributeFood, upsertFoods } from '@/modules/foods/service'
 import type { NormalizedFood } from '@/modules/sources/types'
@@ -529,9 +529,9 @@ describe('logging and editing tools', () => {
       try {
         const { tools } = await all.listTools()
         const withProp = (p: string) => tools.filter((t) => p in ((t.inputSchema as { properties?: object }).properties ?? {})).map((t) => t.name).sort()
-        expect(tools).toHaveLength(29)
-        expect(withProp('request_id')).toEqual(['log_foods', 'log_quick_entry', 'log_saved_meal', 'update_diary_entry', 'copy_diary_entries', 'save_meal', 'save_custom_food', 'delete_diary_entries', 'delete_saved_meal'].sort())
-        expect(withProp('dry_run')).toEqual(['log_foods', 'log_quick_entry', 'log_saved_meal'].sort())
+        expect(tools).toHaveLength(30)
+        expect(withProp('request_id')).toEqual(['log_foods', 'log_quick_entry', 'log_saved_meal', 'update_diary_entry', 'copy_diary_entries', 'save_meal', 'create_recipe', 'save_custom_food', 'delete_diary_entries', 'delete_saved_meal'].sort())
+        expect(withProp('dry_run')).toEqual(['log_foods', 'log_quick_entry', 'log_saved_meal', 'create_recipe'].sort())
       } finally {
         await all.close()
       }
@@ -785,6 +785,52 @@ describe('logging and editing tools', () => {
     it('log_body_weight records a weigh-in', async () => {
       const r = await callTool(writer, 'log_body_weight', { date: D, weight_kg: 81.9 })
       expect(r.data.weight).toEqual({ date: D, weight_kg: 81.9 })
+    })
+  })
+
+  describe('recipes', () => {
+    const own = () => h.db.select().from(recipes).where(eq(recipes.userId, alice.id))
+    let milk: string
+    beforeAll(async () => {
+      resetRateLimits()
+      // states no fat: the recipe's fat is a lower bound
+      ;[{ id: milk }] = await upsertFoods(h.db, [food({ sourceId: 'milk', name: 'Skimmed milk', basisUnit: 'ml', nutrients: { energy: 35, protein: 3.4, carbohydrate: 5 } })])
+    })
+    const porridge = () => ({ name: 'Porridge', servings: 2, ingredients: [{ food_id: oats, amount: 1, unit: 'serving:cup' }, { food_id: milk, amount: 400, unit: 'ml' }] })
+
+    it('needs the write permission', async () => {
+      expect((await reader.listTools()).tools.map((t) => t.name)).not.toContain('create_recipe')
+    })
+
+    it('dry_run calculates the recipe, saves nothing and hands out no id', async () => {
+      const r = await callTool(writer, 'create_recipe', { ...porridge(), dry_run: true })
+      expect(r.data).toMatchObject({ saved: false, dry_run: true, recipe: { name: 'Porridge', servings: 2, per_portion: { energy_kcal: Math.round((379 * 0.81 + 35 * 4) / 2) }, partial: ['fat_g'], missing: { fat_g: 1 } } })
+      expect(r.data.recipe).not.toHaveProperty('id')
+      expect(await own()).toHaveLength(0)
+    })
+
+    it('saves it once, as list_recipes then shows it, and it can be logged', async () => {
+      const args = { ...porridge(), notes: 'Simmer for 5 minutes', request_id: 'recipe-porridge' }
+      const r = await callTool(writer, 'create_recipe', args)
+      expect(r.isError, r.text).toBe(false)
+      expect((await callTool(writer, 'create_recipe', args)).data).toMatchObject({ replayed: true, recipe: { id: r.data.recipe.id } })
+      expect(await own()).toHaveLength(1)
+      const one = await callTool(writer, 'list_recipes', { id: r.data.recipe.id })
+      expect(r.data.recipe).toMatchObject(one.data.recipe)
+      expect(one.data.recipe).toMatchObject({ notes: 'Simmer for 5 minutes', ingredients: [{ name: 'Rolled oats', amount: 1, unit: 'serving:cup' }, { name: 'Skimmed milk', amount: 400, unit: 'ml' }] })
+      const logged = await callTool(writer, 'log_foods', { date: '2026-10-05', meal: 'breakfast', items: [{ recipe_id: r.data.recipe.id, amount: 1, unit: 'serving:portion' }] })
+      expect(logged.isError, logged.text).toBe(false)
+      expect(logged.data.entries[0].nutrients.energy_kcal).toBe(r.data.recipe.per_portion.energy_kcal)
+    })
+
+    it('names every ingredient it cannot use, with the units that work, and saves nothing', async () => {
+      const before = (await h.db.select().from(recipeIngredients)).length
+      const r = await callTool(writer, 'create_recipe', { name: 'Broken', servings: 1, ingredients: [{ food_id: oats, amount: 1, unit: 'cup' }, { food_id: milk, amount: 10, unit: 'ml' }, { food_id: '00000000-0000-0000-0000-000000000000', amount: 1, unit: 'g' }] })
+      expect(r.isError).toBe(true)
+      expect(r.text).toMatch(/^invalid_ingredients: ingredient 1 \(Rolled oats\).*serving:cup.*ingredient 3 .*no such food/)
+      expect(r.text).not.toContain('ingredient 2')
+      expect((await own()).map((x) => x.name)).not.toContain('Broken')
+      expect(await h.db.select().from(recipeIngredients)).toHaveLength(before)
     })
   })
 
